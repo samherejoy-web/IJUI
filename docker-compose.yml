@@ -1,156 +1,161 @@
-version: "3.9"
-
-# Production overlay — run with:
-#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-#
-# Requires: .env.production in the project root
-#   (copy .env.production.example and fill in all values)
+version: '3.9'
 
 services:
 
-  # ── MailHog is dev-only — never started in production ─────────────────────
-  mailhog:
-    profiles:
-      - dev-only
-
-  # ── SQL Server ─────────────────────────────────────────────────────────────
   sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: infojoy-sqlserver
     environment:
-      # Overrides the hardcoded dev password in docker-compose.yml
-      SA_PASSWORD: "${SA_PASSWORD}"
+      SA_PASSWORD: "InfoJoy@2026!Secure"
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
     healthcheck:
-      # Healthcheck must also use the env-var password in prod
-      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P '${SA_PASSWORD}' -C -Q 'SELECT 1' || exit 1"]
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'InfoJoy@2026!Secure' -C -Q 'SELECT 1' || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 30s
-    deploy:
-      resources:
-        limits:
-          memory: 2G
-    restart: always
-    logging:
-      driver: json-file
-      options:
-        max-size: "50m"
-        max-file: "5"
+    networks:
+      - infojoy-net
 
-  # ── Redis ──────────────────────────────────────────────────────────────────
   redis:
-    # Adds password authentication in prod
-    command: >
-      redis-server
-      --appendonly yes
-      --maxmemory 256mb
-      --maxmemory-policy allkeys-lru
-      --requirepass ${REDIS_PASSWORD}
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-    restart: always
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  # ── Elasticsearch ──────────────────────────────────────────────────────────
-  elasticsearch:
-    environment:
-      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
-      - discovery.type=single-node
-      # Enable security in prod (password auth)
-      - xpack.security.enabled=true
-      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
-      - xpack.ml.enabled=true
-      - cluster.routing.allocation.disk.threshold_enabled=false
+    image: redis:7-alpine
+    container_name: infojoy-redis
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
     healthcheck:
-      # With security enabled, the health endpoint requires credentials
-      test: ["CMD-SHELL", "curl -sf -u elastic:${ELASTIC_PASSWORD} http://localhost:9200/_cluster/health || exit 1"]
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - infojoy-net
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.13.0
+    container_name: infojoy-elastic
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - xpack.ml.enabled=true
+      - "ES_JAVA_OPTS=-Xms512m -Xmx1g"
+      - cluster.routing.allocation.disk.threshold_enabled=false
+    ports:
+      - "9200:9200"
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
       interval: 15s
       timeout: 10s
       retries: 10
       start_period: 60s
-    deploy:
-      resources:
-        limits:
-          memory: 2G
-    restart: always
-    logging:
-      driver: json-file
-      options:
-        max-size: "50m"
-        max-file: "5"
+    networks:
+      - infojoy-net
 
-  # ── API ────────────────────────────────────────────────────────────────────
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: infojoy-mailhog
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+    networks:
+      - infojoy-net
+
   api:
+    build:
+      context: ./InfoJoy.Api
+      dockerfile: Dockerfile
+    container_name: infojoy-api
     environment:
-      - ASPNETCORE_ENVIRONMENT=Production
-      # Use SA_PASSWORD from env file (not the hardcoded dev password)
-      - "ConnectionStrings__DefaultConnection=Server=sqlserver,1433;Database=InfoJoyDB;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True;MultipleActiveResultSets=true;Connection Timeout=30;Max Pool Size=100;Min Pool Size=10"
-      # JWT secret from env file
-      - Jwt__Key=${JWT_KEY}
-      # Redis with password (matches the prod redis command above)
-      - Redis__ConnectionString=infojoy-redis:6379,password=${REDIS_PASSWORD}
-      # Elasticsearch with credentials (security is enabled in prod)
-      - Elasticsearch__Uri=http://elastic:${ELASTIC_PASSWORD}@infojoy-elastic:9200
-      # Real SMTP — replaces MailHog
-      - Email__Host=${SMTP_HOST}
-      - Email__Port=${SMTP_PORT:-587}
-      - Email__Username=${SMTP_USERNAME}
-      - Email__Password=${SMTP_PASSWORD}
-      - Email__From=${SMTP_FROM:-noreply@infojoy.com}
-      # Production frontend URL
-      - FrontendUrl=${APP_BASE_URL}
-      # CORS: only allow the real production origin (clears dev localhost entries)
-      - AllowedOrigins__0=${APP_BASE_URL}
-      - AllowedOrigins__1=
-      - AllowedOrigins__2=
-      - AllowedOrigins__3=
-      # Stripe production keys
-      - Stripe__SecretKey=${STRIPE_SECRET_KEY}
-      - Stripe__WebhookSecret=${STRIPE_WEBHOOK_SECRET}
-      - Stripe__PublishableKey=${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY}
-      # Enable HIBP breach detection in production
-      - HIBP__Enabled=true
-    deploy:
-      resources:
-        limits:
-          cpus: "2"
-          memory: 1G
-        reservations:
-          cpus: "0.5"
-          memory: 256M
-    restart: always
-    logging:
-      driver: json-file
-      options:
-        max-size: "50m"
-        max-file: "5"
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:5000
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=InfoJoyDB;User Id=sa;Password=InfoJoy@2026!Secure;TrustServerCertificate=True;MultipleActiveResultSets=true;Connection Timeout=30;Max Pool Size=100;Min Pool Size=10"
+      Jwt__Key: "InfoJoySecretKey2026!XYZ#ProductionSuperSecureMinimum32CharsRequired"
+      Jwt__Issuer: "InfoJoy"
+      Jwt__Audience: "InfoJoyClient"
+      Jwt__AccessTokenMinutes: "15"
+      Jwt__RefreshTokenDays: "7"
+      Redis__ConnectionString: "infojoy-redis:6379"
+      Elasticsearch__Uri: "http://infojoy-elastic:9200"
+      Email__Host: "infojoy-mailhog"
+      Email__Port: "1025"
+      Email__From: "noreply@infojoy.com"
+      Email__DisplayName: "InfoJoy"
+      FrontendUrl: "http://localhost:3001"
+      Stripe__SecretKey: ""
+      Stripe__WebhookSecret: ""
+      Stripe__PublishableKey: ""
+      AllowedOrigins__0: "http://localhost:3000"
+      AllowedOrigins__1: "https://localhost:3000"
+      AllowedOrigins__2: "http://localhost:3001"
+      AllowedOrigins__3: "https://localhost:3001"
+      HIBP__Enabled: "false"
+    ports:
+      - "5000:5000"
+    healthcheck:
+      # FIX 1: The dotnet/aspnet base image does NOT ship with curl.
+      # Using bash's built-in /dev/tcp to probe port 5000 instead — no
+      # external tools required, works on any Debian-based image with bash.
+      test: ["CMD-SHELL", "bash -c '(echo > /dev/tcp/localhost/5000) 2>/dev/null || exit 1'"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 60s
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      # FIX 2: Changed elasticsearch dependency from service_healthy → service_started.
+      # Elasticsearch takes 60-120 s to pass its own healthcheck (slow on low-memory
+      # machines it may never pass). The API connects to ES lazily at runtime, so it
+      # does not need ES to be fully ready before the process can start.
+      elasticsearch:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - infojoy-net
 
-  # ── Next.js ────────────────────────────────────────────────────────────────
   nextjs:
     build:
-      # NEXT_PUBLIC_* vars are baked in at build time — must be set correctly
-      # for prod (the base compose uses http://localhost:5000 which is wrong).
+      context: ./next-app
+      dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_BASE_URL: "${NEXT_PUBLIC_API_BASE_URL}"
-        NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY}"
+        NEXT_PUBLIC_API_BASE_URL: "http://localhost:5000"
+        NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ""
+    container_name: infojoy-nextjs
     environment:
-      - NODE_ENV=production
-    deploy:
-      resources:
-        limits:
-          cpus: "1"
-          memory: 512M
-        reservations:
-          cpus: "0.25"
-          memory: 128M
-    restart: always
-    logging:
-      driver: json-file
-      options:
-        max-size: "20m"
-        max-file: "3"
+      NODE_ENV: production
+    ports:
+      - "3001:3000"
+    # FIX 3: nextjs depended on api: service_healthy, which was never reached
+    # because the api healthcheck always failed (curl not found — see FIX 1).
+    # Now that the api healthcheck is corrected, this can stay as service_healthy
+    # so Next.js only starts once the API is genuinely accepting connections.
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - infojoy-net
+
+volumes:
+  sqlserver_data:
+    driver: local
+  redis_data:
+    driver: local
+  esdata:
+    driver: local
+
+networks:
+  infojoy-net:
+    driver: bridge
