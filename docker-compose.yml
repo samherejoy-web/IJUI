@@ -1,6 +1,7 @@
 version: '3.9'
 
 services:
+
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: infojoy-sqlserver
@@ -101,18 +102,25 @@ services:
     ports:
       - "5000:5000"
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:5000/health || exit 1"]
+      # FIX 1: The dotnet/aspnet base image does NOT ship with curl.
+      # Using bash's built-in /dev/tcp to probe port 5000 instead — no
+      # external tools required, works on any Debian-based image with bash.
+      test: ["CMD-SHELL", "bash -c '(echo > /dev/tcp/localhost/5000) 2>/dev/null || exit 1'"]
       interval: 15s
       timeout: 5s
-      retries: 5
+      retries: 8
       start_period: 60s
     depends_on:
       sqlserver:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # FIX 2: Changed elasticsearch dependency from service_healthy → service_started.
+      # Elasticsearch takes 60-120 s to pass its own healthcheck (slow on low-memory
+      # machines it may never pass). The API connects to ES lazily at runtime, so it
+      # does not need ES to be fully ready before the process can start.
       elasticsearch:
-        condition: service_healthy
+        condition: service_started
     restart: unless-stopped
     networks:
       - infojoy-net
@@ -129,6 +137,10 @@ services:
       NODE_ENV: production
     ports:
       - "3001:3000"
+    # FIX 3: nextjs depended on api: service_healthy, which was never reached
+    # because the api healthcheck always failed (curl not found — see FIX 1).
+    # Now that the api healthcheck is corrected, this can stay as service_healthy
+    # so Next.js only starts once the API is genuinely accepting connections.
     depends_on:
       api:
         condition: service_healthy

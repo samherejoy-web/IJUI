@@ -1,0 +1,28 @@
+version: "3.9"
+
+# Codespaces overlay — run with:
+#   docker compose -f docker-compose.yml -f docker-compose.codespaces.yml up -d --build
+#
+# Why this file exists:
+#   NEXT_PUBLIC_* variables are baked into the JS bundle at build time.
+#   In Codespaces the browser reaches the API via the forwarded-port URL
+#   (https://<name>-5000.app.github.dev), NOT http://localhost:5000.
+#   This overlay supplies the correct URLs using the $CODESPACE_NAME env var
+#   that Codespaces injects automatically into every terminal session.
+
+services:
+
+  api:
+    environment:
+      # Allow requests from the Codespaces-forwarded Next.js origin.
+      # These are appended to the four localhost entries in the base file.
+      - AllowedOrigins__4=https://${CODESPACE_NAME}-3001.app.github.dev
+      - AllowedOrigins__5=https://${CODESPACE_NAME}-3000.app.github.dev
+
+  nextjs:
+    build:
+      args:
+        # Override the build-time API URL so the browser JS bundle calls the
+        # Codespaces-forwarded port for the API instead of localhost.
+        NEXT_PUBLIC_API_BASE_URL: "https://${CODESPACE_NAME}-5000.app.github.dev"
+        NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}"
