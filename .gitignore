@@ -1,0 +1,57 @@
+# .NET Build artifacts
+InfoJoy.Api/bin/
+InfoJoy.Api/obj/
+
+# .NET user-specific files
+*.user
+*.suo
+.vs/
+
+# NuGet
+*.nupkg
+*.snupkg
+
+# ASP.NET Scaffolding
+ScaffoldingReadMe.txt
+
+# Docker secrets / local overrides
+docker-compose.override.yml
+.env
+.env.local
+.env.*.local
+
+# Next.js
+next-app/.next/
+next-app/out/
+next-app/node_modules/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.idea/
+*.swp
+*.swo
+
+# ──────────────────────────────────────────────────────────────
+# GRAPH FILE PROTECTION — DO NOT REMOVE THESE LINES
+# These negation rules ensure graphify and code-review-graph
+# outputs are NEVER silently swallowed by a parent ignore rule.
+# ──────────────────────────────────────────────────────────────
+!InfoJoy.Api/graphify-out/
+!InfoJoy.Api/graphify-out/**
+!Webui/graphify-out/
+!Webui/graphify-out/**
+# .code-review-graph dirs contain machine-local graph.db (not committed)
+# but the directory itself must never be wiped — .gitkeep anchors it
+!.code-review-graph/
+!.code-review-graph/.gitkeep
+!next-app/.code-review-graph/
+!next-app/.code-review-graph/.gitkeep
+!Webui/.code-review-graph/
+!Webui/.code-review-graph/.gitkeep

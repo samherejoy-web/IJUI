@@ -1,0 +1,84 @@
+# docker-compose.prod.yml
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# Requires: .env.production file with all secrets
+version: "3.9"
+
+services:
+  # MailHog is dev-only — excluded via profile
+  mailhog:
+    profiles:
+      - dev-only
+
+  api:
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - Email__Host=${SMTP_HOST}
+      - Email__Port=${SMTP_PORT:-587}
+      - Email__Username=${SMTP_USERNAME}
+      - Email__Password=${SMTP_PASSWORD}
+      - Email__From=${SMTP_FROM:-noreply@infojoy.com}
+      - FrontendUrl=${APP_BASE_URL}
+      - AllowedOrigins__0=${APP_BASE_URL}
+      - Jwt__Key=${JWT_KEY}
+      - Stripe__SecretKey=${STRIPE_SECRET_KEY}
+      - Stripe__WebhookSecret=${STRIPE_WEBHOOK_SECRET}
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 256M
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  nextjs:
+    environment:
+      - NODE_ENV=production
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512M
+        reservations:
+          cpus: "0.25"
+          memory: 128M
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  redis:
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:-}
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    restart: always
+
+  elasticsearch:
+    environment:
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+      - xpack.security.enabled=true
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:-changeme}
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    restart: always
+
+  sqlserver:
+    environment:
+      - SA_PASSWORD=${SA_PASSWORD}
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    restart: always

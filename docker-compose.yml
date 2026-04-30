@@ -1,0 +1,149 @@
+version: '3.9'
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: infojoy-sqlserver
+    environment:
+      SA_PASSWORD: "InfoJoy@2026!Secure"
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'InfoJoy@2026!Secure' -C -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - infojoy-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: infojoy-redis
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - infojoy-net
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.13.0
+    container_name: infojoy-elastic
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - xpack.ml.enabled=true
+      - "ES_JAVA_OPTS=-Xms512m -Xmx1g"
+      - cluster.routing.allocation.disk.threshold_enabled=false
+    ports:
+      - "9200:9200"
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    networks:
+      - infojoy-net
+
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: infojoy-mailhog
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+    networks:
+      - infojoy-net
+
+  api:
+    build:
+      context: ./InfoJoy.Api
+      dockerfile: Dockerfile
+    container_name: infojoy-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:5000
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=InfoJoyDB;User Id=sa;Password=InfoJoy@2026!Secure;TrustServerCertificate=True;MultipleActiveResultSets=true;Connection Timeout=30;Max Pool Size=100;Min Pool Size=10"
+      Jwt__Key: "InfoJoySecretKey2026!XYZ#ProductionSuperSecureMinimum32CharsRequired"
+      Jwt__Issuer: "InfoJoy"
+      Jwt__Audience: "InfoJoyClient"
+      Jwt__AccessTokenMinutes: "15"
+      Jwt__RefreshTokenDays: "7"
+      Redis__ConnectionString: "infojoy-redis:6379"
+      Elasticsearch__Uri: "http://infojoy-elastic:9200"
+      Email__Host: "infojoy-mailhog"
+      Email__Port: "1025"
+      Email__From: "noreply@infojoy.com"
+      Email__DisplayName: "InfoJoy"
+      FrontendUrl: "http://localhost:3001"
+      Stripe__SecretKey: ""
+      Stripe__WebhookSecret: ""
+      Stripe__PublishableKey: ""
+      AllowedOrigins__0: "http://localhost:3000"
+      AllowedOrigins__1: "https://localhost:3000"
+      AllowedOrigins__2: "http://localhost:3001"
+      AllowedOrigins__3: "https://localhost:3001"
+      HIBP__Enabled: "false"
+    ports:
+      - "5000:5000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:5000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - infojoy-net
+
+  nextjs:
+    build:
+      context: ./next-app
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: "http://localhost:5000"
+        NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ""
+    container_name: infojoy-nextjs
+    environment:
+      NODE_ENV: production
+    ports:
+      - "3001:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - infojoy-net
+
+volumes:
+  sqlserver_data:
+    driver: local
+  redis_data:
+    driver: local
+  esdata:
+    driver: local
+
+networks:
+  infojoy-net:
+    driver: bridge
